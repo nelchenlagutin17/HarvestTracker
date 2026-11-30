@@ -1,0 +1,271 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Harvest Tracker</title>
+
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            font-family: Arial, sans-serif;
+        }
+
+        body {
+            background: #f3f6f3;
+            color: #26352b;
+            padding: 25px;
+        }
+
+        header {
+            background: #246b45;
+            color: white;
+            padding: 25px;
+            border-radius: 12px;
+            margin-bottom: 25px;
+        }
+
+        header h1 {
+            margin-bottom: 8px;
+        }
+
+        .cards {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 18px;
+            margin-bottom: 25px;
+        }
+
+        .card {
+            background: white;
+            padding: 25px;
+            border-radius: 12px;
+            box-shadow: 0 2px 8px #00000010;
+        }
+
+        .card h3 {
+            color: #66806c;
+            font-size: 15px;
+            margin-bottom: 15px;
+        }
+
+        .value {
+            font-size: 28px;
+            font-weight: bold;
+            color: #246b45;
+        }
+
+        .panel {
+            background: white;
+            padding: 22px;
+            border-radius: 12px;
+            margin-bottom: 25px;
+            box-shadow: 0 2px 8px #00000010;
+        }
+
+        .panel h2 {
+            margin-bottom: 18px;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+
+        th, td {
+            padding: 12px;
+            text-align: left;
+            border-bottom: 1px solid #e5e5e5;
+        }
+
+        th {
+            background: #eaf2ec;
+        }
+
+        .status {
+            color: #246b45;
+            font-weight: bold;
+        }
+
+        @media (max-width: 600px) {
+            body {
+                padding: 12px;
+            }
+
+            .panel {
+                overflow-x: auto;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+<header>
+    <h1>🌱 Harvest Tracker</h1>
+    <p>Real-Time Harvest Monitoring Dashboard</p>
+    <p id="connection">Checking server connection...</p>
+</header>
+
+<section class="cards">
+
+    <div class="card">
+        <h3>Harvest Events</h3>
+        <div class="value" id="events">0</div>
+    </div>
+
+    <div class="card">
+        <h3>Current Weight</h3>
+        <div class="value" id="weight">0</div>
+    </div>
+
+    <div class="card">
+        <h3>Productivity</h3>
+        <div class="value" id="productivity">0</div>
+    </div>
+
+    <div class="card">
+        <h3>RFID UID</h3>
+        <div class="value" id="rfid">---</div>
+    </div>
+
+</section>
+
+<section class="panel">
+    <h2>Harvest Monitoring</h2>
+    <canvas id="harvestChart"></canvas>
+</section>
+
+<section class="panel">
+    <h2>Recent Harvest Records</h2>
+
+    <table>
+        <thead>
+            <tr>
+                <th>Device ID</th>
+                <th>Harvest Events</th>
+                <th>Weight</th>
+                <th>RFID UID</th>
+            </tr>
+        </thead>
+
+        <tbody id="records">
+            <tr>
+                <td colspan="4">Waiting for data...</td>
+            </tr>
+        </tbody>
+    </table>
+</section>
+
+<script>
+    const chart = new Chart(
+        document.getElementById("harvestChart"),
+        {
+            type: "line",
+            data: {
+                labels: [],
+                datasets: [{
+                    label: "Current Weight",
+                    data: [],
+                    borderColor: "#246b45",
+                    backgroundColor: "#246b4520",
+                    fill: true,
+                    tension: 0.3
+                }]
+            },
+            options: {
+                responsive: true,
+                scales: {
+                    y: {
+                        beginAtZero: true
+                    }
+                }
+            }
+        }
+    );
+
+    function safe(value) {
+        const element = document.createElement("span");
+        element.textContent = value ?? "---";
+        return element.innerHTML;
+    }
+
+    async function updateDashboard() {
+        try {
+            const latestResponse = await fetch("/api/latest");
+            if (!latestResponse.ok) {
+                throw new Error("Could not load latest data");
+            }
+
+            const latest = await latestResponse.json();
+
+            if (latest && !Array.isArray(latest)) {
+                document.getElementById("events").textContent =
+                    latest.harvest_events ?? 0;
+
+                document.getElementById("weight").textContent =
+                    latest.current_weight_calibrated_units ?? 0;
+
+                document.getElementById("productivity").textContent =
+                    latest.productivity_calibrated_units_per_hour ?? 0;
+
+                document.getElementById("rfid").textContent =
+                    latest.rfid_uid ?? "---";
+            }
+
+            const historyResponse = await fetch("/api/history");
+            if (!historyResponse.ok) {
+                throw new Error("Could not load history");
+            }
+
+            const history = await historyResponse.json();
+            const rows = Array.isArray(history) ? history : [];
+
+            chart.data.labels = rows.map((item, index) =>
+                item.timestamp ?? `Record ${index + 1}`
+            );
+
+            chart.data.datasets[0].data = rows.map(item =>
+                Number(item.current_weight_calibrated_units ?? 0)
+            );
+
+            chart.update();
+
+            const table = document.getElementById("records");
+
+            if (rows.length === 0) {
+                table.innerHTML =
+                    '<tr><td colspan="4">No harvest records yet.</td></tr>';
+            } else {
+                table.innerHTML = rows.slice(-10).reverse().map(item => `
+                    <tr>
+                        <td>${safe(item.device_id)}</td>
+                        <td>${safe(item.harvest_events)}</td>
+                        <td>${safe(item.current_weight_calibrated_units)}</td>
+                        <td>${safe(item.rfid_uid)}</td>
+                    </tr>
+                `).join("");
+            }
+
+            document.getElementById("connection").textContent =
+                "● Dashboard connected to Flask server";
+
+        } catch (error) {
+            document.getElementById("connection").textContent =
+                "● Unable to retrieve dashboard data";
+
+            console.error(error);
+        }
+    }
+
+    updateDashboard();
+    setInterval(updateDashboard, 3000);
+</script>
+
+</body>
+</html>

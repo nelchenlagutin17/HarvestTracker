@@ -1,38 +1,33 @@
+
 from flask import Flask, request, jsonify, redirect
+import os
+import psycopg
+from psycopg.rows import dict_row
 
 app = Flask(__name__)
 
-# Display the dashboard
+
+# Connect to Supabase PostgreSQL
+def get_db_connection():
+    database_url = os.environ.get("DATABASE_URL")
+
+    if not database_url:
+        raise RuntimeError("DATABASE_URL is not configured")
+
+    return psycopg.connect(
+        database_url,
+        row_factory=dict_row,
+        prepare_threshold=None
+    )
+
+
+# Display dashboard
 @app.route("/")
 def dashboard():
     return redirect("/index.html")
-DB_NAME = "harvest.db"
 
 
-# Initialize the database
-def init_db():
-    with sqlite3.connect(DB_NAME) as conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS harvests (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                device_id TEXT,
-                harvest_events INTEGER,
-                weight REAL,
-                productivity REAL,
-                rfid_uid TEXT,
-                uptime_seconds INTEGER,
-                recorded_at TEXT
-            )
-        """)
-
-
-# Display the dashboard
-@app.route("/")
-def dashboard():
-    return send_from_directory(".", "index.html")
-
-
-# Receive JSON data from ESP32
+# Receive ESP32 harvest data
 @app.route("/api/data", methods=["POST"])
 def receive_data():
 
@@ -66,26 +61,24 @@ def receive_data():
         }), 400
 
     try:
-        with sqlite3.connect(DB_NAME) as conn:
+        with get_db_connection() as conn:
             conn.execute("""
-                INSERT INTO harvests (
+                INSERT INTO public.harvests (
                     device_id,
                     harvest_events,
                     weight,
                     productivity,
                     rfid_uid,
-                    uptime_seconds,
-                    recorded_at
+                    uptime_seconds
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                VALUES (%s, %s, %s, %s, %s, %s)
             """, (
                 str(data["device_id"]),
                 int(data["harvest_events"]),
                 float(data["current_weight_calibrated_units"]),
                 float(data["productivity_calibrated_units_per_hour"]),
                 str(data["rfid_uid"]),
-                int(data["uptime_seconds"]),
-                datetime.now(timezone.utc).isoformat()
+                int(data["uptime_seconds"])
             ))
 
         return jsonify({
@@ -100,47 +93,55 @@ def receive_data():
         }), 400
 
 
-# Get the latest harvest reading
+# Get latest harvest reading
 @app.route("/api/latest", methods=["GET"])
 def latest_data():
 
-    with sqlite3.connect(DB_NAME) as conn:
-        conn.row_factory = sqlite3.Row
-
+    with get_db_connection() as conn:
         row = conn.execute("""
-            SELECT * FROM harvests
+            SELECT
+                id,
+                device_id,
+                harvest_events,
+                weight AS current_weight_calibrated_units,
+                productivity AS productivity_calibrated_units_per_hour,
+                rfid_uid,
+                uptime_seconds,
+                recorded_at AS timestamp
+            FROM public.harvests
             ORDER BY id DESC
             LIMIT 1
         """).fetchone()
 
-    if row:
-        return jsonify(dict(row))
-
-    return jsonify({})
+    return jsonify(row or {})
 
 
 # Get harvest history
 @app.route("/api/history", methods=["GET"])
 def history():
 
-    with sqlite3.connect(DB_NAME) as conn:
-        conn.row_factory = sqlite3.Row
-
+    with get_db_connection() as conn:
         rows = conn.execute("""
-            SELECT * FROM harvests
+            SELECT
+                id,
+                device_id,
+                harvest_events,
+                weight AS current_weight_calibrated_units,
+                productivity AS productivity_calibrated_units_per_hour,
+                rfid_uid,
+                uptime_seconds,
+                recorded_at AS timestamp
+            FROM public.harvests
             ORDER BY id DESC
             LIMIT 50
         """).fetchall()
 
-    return jsonify([dict(row) for row in rows])
+    return jsonify(rows)
 
-
-# Start the application
-init_db()
 
 if __name__ == "__main__":
     app.run(
         host="0.0.0.0",
         port=5000,
-        debug=True
+        debug=False
     )

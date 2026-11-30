@@ -1,4 +1,3 @@
-
 from flask import Flask, request, jsonify, redirect
 import os
 import psycopg
@@ -92,53 +91,101 @@ def receive_data():
             "message": "Invalid field values"
         }), 400
 
+    except Exception:
+        app.logger.exception("Failed to save harvest data")
+        return jsonify({
+            "status": "error",
+            "message": "Database operation failed"
+        }), 500
+
 
 # Get latest harvest reading
 @app.route("/api/latest", methods=["GET"])
 def latest_data():
 
-    with get_db_connection() as conn:
-        row = conn.execute("""
-            SELECT
-                id,
-                device_id,
-                harvest_events,
-                weight AS current_weight_calibrated_units,
-                productivity AS productivity_calibrated_units_per_hour,
-                rfid_uid,
-                uptime_seconds,
-                recorded_at AS timestamp
-            FROM public.harvests
-            ORDER BY id DESC
-            LIMIT 1
-        """).fetchone()
+    try:
+        with get_db_connection() as conn:
+            row = conn.execute("""
+                SELECT
+                    id,
+                    device_id,
+                    harvest_events,
+                    weight AS current_weight_calibrated_units,
+                    productivity AS productivity_calibrated_units_per_hour,
+                    rfid_uid,
+                    uptime_seconds,
+                    recorded_at AS timestamp
+                FROM public.harvests
+                ORDER BY id DESC
+                LIMIT 1
+            """).fetchone()
 
-    return jsonify(row or {})
+        return jsonify(row or {})
+
+    except Exception:
+        app.logger.exception("Failed to retrieve latest harvest data")
+        return jsonify({
+            "status": "error",
+            "message": "Could not retrieve latest harvest data"
+        }), 500
 
 
 # Get harvest history
 @app.route("/api/history", methods=["GET"])
 def history():
 
-    with get_db_connection() as conn:
-        rows = conn.execute("""
-            SELECT
-                id,
-                device_id,
-                harvest_events,
-                weight AS current_weight_calibrated_units,
-                productivity AS productivity_calibrated_units_per_hour,
-                rfid_uid,
-                uptime_seconds,
-                recorded_at AS timestamp
-            FROM public.harvests
-            ORDER BY id DESC
-            LIMIT 50
-        """).fetchall()
+    try:
+        with get_db_connection() as conn:
+            rows = conn.execute("""
+                SELECT
+                    id,
+                    device_id,
+                    harvest_events,
+                    weight AS current_weight_calibrated_units,
+                    productivity AS productivity_calibrated_units_per_hour,
+                    rfid_uid,
+                    uptime_seconds,
+                    recorded_at AS timestamp
+                FROM public.harvests
+                ORDER BY id DESC
+                LIMIT 50
+            """).fetchall()
 
-    return jsonify(rows)
+        return jsonify(rows)
+
+    except Exception:
+        app.logger.exception("Failed to retrieve harvest history")
+        return jsonify({
+            "status": "error",
+            "message": "Could not retrieve harvest history"
+        }), 500
 
 
+# Test Supabase database connection
+@app.route("/api/test-db", methods=["GET"])
+def test_db():
+
+    try:
+        with get_db_connection() as conn:
+            result = conn.execute(
+                "SELECT NOW() AS database_time"
+            ).fetchone()
+
+        return jsonify({
+            "status": "success",
+            "message": "Supabase connected successfully",
+            "database_time": result["database_time"].isoformat()
+        })
+
+    except Exception:
+        app.logger.exception("Database connection test failed")
+        return jsonify({
+            "status": "error",
+            "message": "Database connection failed"
+        }), 500
+
+
+# Start application locally
 if __name__ == "__main__":
     app.run(
         host="0.0.0.0",
